@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>شکارچی نئون | بازی سبک وب</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #060612;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            color: #ffffff;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            /* جلوگیری از اسکرول شدن صفحه هنگام لمس در موبایل */
+            touch-action: none;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+        }
+        .hud {
+            display: flex;
+            justify-content: space-between;
+            font-size: 1.2rem;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(0, 243, 255, 0.7);
+        }
+        .hud span {
+            color: #00f3ff;
+        }
+        #menu-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(6, 6, 18, 0.75);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: auto;
+            transition: opacity 0.3s ease;
+            text-align: center;
+            padding: 20px;
+        }
+        #menu-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+        h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            background: linear-gradient(45deg, #00f3ff, #ff007f);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 0 15px rgba(0, 243, 255, 0.4));
+        }
+        p {
+            color: #a0a8c0;
+            margin-bottom: 30px;
+            max-width: 320px;
+            line-height: 1.6;
+        }
+        #final-score-box {
+            display: none;
+            margin-bottom: 25px;
+            font-size: 1.3rem;
+            color: #ffd700;
+        }
+        button {
+            background: linear-gradient(90deg, #00d2ff, #3a7bd5);
+            border: none;
+            padding: 15px 45px;
+            color: white;
+            font-size: 1.2rem;
+            font-weight: bold;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 0 25px rgba(0, 210, 255, 0.5);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+            font-family: inherit;
+        }
+        button:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div class="hud">
+            <div>امتیاز: <span id="score-el">0</span></div>
+            <div>رکورد: <span id="high-score-el">0</span></div>
+        </div>
+    </div>
+
+    <div id="menu-overlay">
+        <h1 id="menu-title">شکارچی نئون</h1>
+        <p id="menu-desc">گوی‌های طلایی را جمع کنید و از تیغ‌های قرمز فرار کنید! با انگشت یا موس حرکت کنید.</p>
+        <div id="final-score-box">امتیاز شما: <strong id="final-score">0</strong></div>
+        <button id="start-btn">شروع بازی</button>
+    </div>
+
+<script>
+(() => {
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d', { alpha: false }); // بهینه‌سازی سرعت رندر
+
+    // المنت‌های رابط کاربری
+    const scoreEl = document.getElementById('score-el');
+    const highScoreEl = document.getElementById('high-score-el');
+    const menuOverlay = document.getElementById('menu-overlay');
+    const menuTitle = document.getElementById('menu-title');
+    const menuDesc = document.getElementById('menu-desc');
+    const finalScoreBox = document.getElementById('final-score-box');
+    const finalScoreEl = document.getElementById('final-score');
+    const startBtn = document.getElementById('start-btn');
+
+    // متغیرهای ابعاد و کیفیت صفحه
+    let width = 0, height = 0, dpr = 1;
+
+    // سیستم تولید صدای سبک (بدون نیاز به فایل صوتی خارجی)
+    let audioCtx = null;
+    function initAudio() {
+        if (!audioCtx) {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            if (AudioContext) audioCtx = new AudioContext();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume();
+        }
+    }
+    function playSound(freq, type, duration, vol = 0.1) {
+        if (!audioCtx) return;
+        try {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(freq * 1.5, audioCtx.currentTime + duration);
+            gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        } catch(e) {}
+    }
+
+    // تنظیم اندازه ریسپانسیو و شارپ برای موبایل
+    function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2); // محدود به 2 برای حفظ سرعت در گوشی‌های 4K
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // وضعیت بازی
+    let gameState = 'MENU'; // MENU, PLAYING, GAMEOVER
+    let score = 0;
+    let highScore = parseInt(localStorage.getItem('neonHunterHigh') || '0');
+    highScoreEl.textContent = highScore;
+
+    let shakeTime = 0;
+    let shakeIntensity = 0;
+    let difficulty = 1;
+
+    // مشخصات بازیکن
+    const player = {
+        x: width / 2,
+        y: height * 0.75,
+        targetX: width / 2,
+        targetY: height * 0.75,
+        radius: 16,
+        trail: []
+    };
+
+    // آرایه‌های آبجکت‌ها
+    let orbs = [];
+    let enemies = [];
+    let particles = [];
+    let floatingTexts = [];
+    let stars = [];
+
+    // ساخت ستاره‌های پس‌زمینه برای حس سرعت
+    for (let i = 0; i < 45; i++) {
+        stars.push({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            size: Math.random() * 2 + 0.5,
+            speed: Math.random() * 40 + 20,
+            alpha: Math.random() * 0.5 + 0.2
+        });
+    }
+
+    // کنترل لمسی و موس به صورت یکپارچه
+    let isPointerDown = false;
+    function updatePointer(e) {
+        if (gameState !== 'PLAYING') return;
+        player.targetX = e.clientX;
+        player.targetY = e.clientY;
+    }
+    canvas.addEventListener('pointerdown', (e) => {
+        isPointerDown = true;
+        updatePointer(e);
+    });
+    window.addEventListener('pointermove', (e) => {
+        if (isPointerDown || e.pointerType === 'mouse') {
+            updatePointer(e);
+        }
+    });
+    window.addEventListener('pointerup', () => isPointerDown = false);
+
+    // تایمرهای اسپاون
+    let orbTimer = 0;
+    let enemyTimer = 0;
+
+    function spawnOrb() {
+        orbs.push({
+            x: Math.random() * (width - 60) + 30,
+            y: -25,
+            radius: 11,
+            speed: (140 + Math.random() * 60) * (1 + difficulty * 0.1),
+            pulse: 0
+        });
+    }
+
+    function spawnEnemy() {
+        const size = 15 + Math.random() * 8;
+        enemies.push({
+            x: Math.random() * (width - 60) + 30,
+            y: -30,
+            radius: size,
+            speed: (180 + Math.random() * 100) * (1 + difficulty * 0.18),
+            angle: 0,
+            rotSpeed: (Math.random() - 0.5) * 6,
+            vx: (Math.random() - 0.5) * 60 * difficulty
+        });
+    }
+
+    function createParticles(x, y, color, count = 14) {
+        for (let i = 0; i < count; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = Math.random() * 220 + 60;
+            particles.push({
+                x, y,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                radius: Math.random() * 3.5 + 1.5,
+                color,
+                life: 1,
+                decay: Math.random() * 1.5 + 1.2
+            });
+        }
+    }
+
+    function addFloatingText(x, y, text, color) {
+        floatingTexts.push({
+            x, y, text, color,
+            life: 1,
+            vy: -60
+        });
+    }
+
+    function startGame() {
+        initAudio();
+        score = 0;
+        difficulty = 1;
+        scoreEl.textContent = '0';
+        orbs = [];
+        enemies = [];
+        particles = [];
+        floatingTexts = [];
+        player.x = width / 2;
+        player.y = height * 0.75;
+        player.targetX = player.x;
+        player.targetY = player.y;
+        player.trail = [];
+        orbTimer = 0.5;
+        enemyTimer = 1;
+        shakeTime = 0;
+        gameState = 'PLAYING';
+        menuOverlay.classList.add('hidden');
+        playSound(300, 'sine', 0.15);
+    }
+
+    function gameOver() {
+        gameState = 'GAMEOVER';
+        shakeTime = 0.35;
+        shakeIntensity = 12;
+        createParticles(player.x, player.y, '#00f3ff', 25);
+        createParticles(player.x, player.y, '#ff0055', 20);
+        playSound(120, 'sawtooth', 0.4, 0.15);
+
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem('neonHunterHigh', highScore);
+            highScoreEl.textContent = highScore;
+        }
+
+        setTimeout(() => {
+            menuTitle.textContent = 'بازی تمام شد!';
+            menuDesc.textContent = 'سرعت خودت رو بیشتر کن و دوباره تلاش کن.';
+            finalScoreEl.textContent = score;
+            finalScoreBox.style.display = 'block';
+            startBtn.textContent = 'تلاش مجدد';
+            menuOverlay.classList.remove('hidden');
+        }, 450);
+    }
+
+    startBtn.addEventListener('click', startGame);
+
+    // حلقه اصلی بازی (Game Loop)
+    let lastTime = 0;
+    function loop(timestamp) {
+        requestAnimationFrame(loop);
+        if (!lastTime) lastTime = timestamp;
+        const dt = Math.min((timestamp - lastTime) / 1000, 0.05); // جلوگیری از پرش هنگام تعویض تب
+        lastTime = timestamp;
+
+        update(dt);
+        draw();
+    }
+
+    function update(dt) {
+        // انیمیشن پس‌زمینه ستاره‌ها
+        for (let s of stars) {
+            s.y += s.speed * (gameState === 'PLAYING' ? 1 + difficulty * 0.2 : 0.4) * dt;
+            if (s.y > height) {
+                s.y = -5;
+                s.x = Math.random() * width;
+            }
+        }
+
+        // آپدیت ذرات و متن‌ها حتی بعد از باخت
+        for (let i = particles.length - 1; i >= 0; i--) {
+            let p = particles[i];
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vx *= Math.pow(0.08, dt); // اصطکاک نرم
+            p.vy *= Math.pow(0.08, dt);
+            p.life -= p.decay * dt;
+            if (p.life <= 0) particles.splice(i, 1);
+        }
+
+        for (let i = floatingTexts.length - 1; i >= 0; i--) {
+            let ft = floatingTexts[i];
+            ft.y += ft.vy * dt;
+            ft.life -= 1.2 * dt;
+            if (ft.life <= 0) floatingTexts.splice(i, 1);
+        }
+
+        if (shakeTime > 0) shakeTime -= dt;
+        if (gameState !== 'PLAYING') return;
+
+        // افزایش تدریجی سختی بازی
+        difficulty += dt * 0.04;
+
+        // حرکت نرم بازیکن به سمت نقطه لمس/موس
+        const lerpFactor = 1 - Math.exp(-16 * dt);
+        player.x += (player.targetX - player.x) * lerpFactor;
+        player.y += (player.targetY - player.y) * lerpFactor;
+
+        // محدود کردن بازیکن داخل صفحه
+        player.x = Math.max(player.radius, Math.min(width - player.radius, player.x));
+        player.y = Math.max(player.radius, Math.min(height - player.radius, player.y));
+
+        // ثبت دنباله حرکت
+        player.trail.push({ x: player.x, y: player.y });
+        if (player.trail.length > 12) player.trail.shift();
+
+        // اسپاون امتیازها و دشمنان
+        orbTimer -= dt;
+        if (orbTimer <= 0) {
+            spawnOrb();
+            orbTimer = Math.max(0.4, 1.1 - difficulty * 0.1);
+        }
+
+        enemyTimer -= dt;
+        if (enemyTimer <= 0) {
+            spawnEnemy();
+            enemyTimer = Math.max(0.28, 0.9 - difficulty * 0.12);
+        }
+
+        // آپدیت و برخورد گوی‌های امتیاز
+        for (let i = orbs.length - 1; i >= 0; i--) {
+            let o = orbs[i];
+            o.y += o.speed * dt;
+            o.pulse += dt * 6;
+
+            const dx = player.x - o.x;
+            const dy = player.y - o.y;
+            const dist = Math.hypot(dx, dy);
+
+            if (dist < player.radius + o.radius + 6) { // کمی کمک در جذب امتیاز
+                score += 10;
+                scoreEl.textContent = score;
+                createParticles(o.x, o.y, '#ffd700', 12);
+                addFloatingText(o.x, o.y - 10, '+10', '#ffd700');
+                playSound(520 + Math.min(score, 400), 'triangle', 0.12, 0.08);
+                orbs.splice(i, 1);
+                continue;
+            }
+            if (o.y > height + 30) orbs.splice(i, 1);
+        }
+
+        // آپدیت و برخورد دشمنان
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            let e = enemies[i];
+            e.y += e.speed * dt;
+            e.x += e.vx * dt;
+            e.angle += e.rotSpeed * dt;
+
+            // برخورد به دیواره‌های چپ و راست
+            if (e.x < e.radius || e.x > width - e.radius) e.vx *= -1;
+
+            const dx = player.x - e.x;
+            const dy = player.y - e.y;
+            const dist = Math.hypot(dx, dy);
+
+            // هیت‌باکس کمی کوچک‌تر از ظاهر برای حس منصفانه‌تر بازی
+            if (dist < (player.radius + e.radius) * 0.78) {
+                gameOver();
+                return;
+            }
+            if (e.y > height + 40) enemies.splice(i, 1);
+        }
+    }
+
+    function draw() {
+        ctx.save();
+
+        // افکت لرزش صفحه
+        if (shakeTime > 0) {
+            const dx = (Math.random() - 0.5) * shakeIntensity;
+            const dy = (Math.random() - 0.5) * shakeIntensity;
+            ctx.translate(dx, dy);
+        }
+
+        // پس‌زمینه تیره با محو شدن خفیف
+        ctx.fillStyle = '#060612';
+        ctx.fillRect(0, 0, width, height);
+
+        // رسم ستاره‌ها
+        for (let s of stars) {
+            ctx.fillStyle = `rgba(180, 210, 255, ${s.alpha})`;
+            ctx.fillRect(s.x, s.y, s.size, s.size);
+        }
+
+        // فعال‌سازی حالت نئون سبک (Additive Blending)
+        ctx.globalCompositeOperation = 'lighter';
+
+        // رسم گوی‌های طلایی
+        for (let o of orbs) {
+            const glowRadius = o.radius + Math.sin(o.pulse) * 3 + 8;
+            ctx.beginPath();
+            ctx.arc(o.x, o.y, glowRadius, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 215, 0, 0.25)';
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(o.x, o.y, o.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffd700';
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(o.x, o.y, o.radius * 0.45, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+        }
+
+        // رسم دشمنان (مثلث‌های چرخان قرمز نئونی)
+        for (let e of enemies) {
+            ctx.save();
+            ctx.translate(e.x, e.y);
+            ctx.rotate(e.angle);
+
+            // هاله بیرونی
+            ctx.beginPath();
+            ctx.arc(0, 0, e.radius * 1.3, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 0, 85, 0.22)';
+            ctx.fill();
+
+            // بدنه اصلی
+            ctx.beginPath();
+            for (let j = 0; j < 4; j++) {
+                const a = (j * Math.PI) / 2;
+                const r = j % 2 === 0 ? e.radius : e.radius * 0.55;
+                if (j === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+                else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+            }
+            ctx.closePath();
+            ctx.fillStyle = '#ff0055';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#ff88aa';
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        // رسم بازیکن و دنباله حرکت
+        if (gameState === 'PLAYING') {
+            for (let i = 0; i < player.trail.length; i++) {
+                const t = player.trail[i];
+                const ratio = (i + 1) / player.trail.length;
+                ctx.beginPath();
+                ctx.arc(t.x, t.y, player.radius * ratio * 0.85, 0, Math.PI * 2);
+                ctx.fillStyle = `rgba(0, 243, 255, ${ratio * 0.25})`;
+                ctx.fill();
+            }
+
+            // هاله بازیکن
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius * 1.6, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(0, 243, 255, 0.25)';
+            ctx.fill();
+
+            // هسته بازیکن
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#00f3ff';
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius * 0.5, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+        }
+
+        // رسم ذرات انفجار
+        for (let p of particles) {
+            ctx.globalAlpha = Math.max(0, p.life);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+            ctx.fillStyle = p.color;
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // بازگشت به حالت نرمال برای متن‌ها
+        ctx.globalCompositeOperation = 'source-over';
+
+        // رسم متن‌های امتیاز شناور
+        ctx.font = 'bold 18px system-ui';
+        ctx.textAlign = 'center';
+        for (let ft of floatingTexts) {
+            ctx.globalAlpha = Math.max(0, ft.life);
+            ctx.fillStyle = ft.color;
+            ctx.fillText(ft.text, ft.x, ft.y);
+        }
+        ctx.globalAlpha = 1;
+
+        ctx.restore();
+    }
+
+    // شروع لوپ رندر
+    requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
